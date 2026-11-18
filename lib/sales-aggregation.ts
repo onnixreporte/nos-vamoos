@@ -263,7 +263,9 @@ export function groupSalesByTime(
 
   for (const chat of chats) {
     if (!isSale(chat)) continue;
-    const raw = chat.lastUserMessageDatetime ?? chat.creationTime;
+    // Fecha real de carga de monto_venta (ver lib/sale-attribution), no la
+    // actividad del chat.
+    const raw = chat.saleAttribution?.date;
     if (!raw) continue;
     let date: Date;
     try {

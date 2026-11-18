@@ -29,6 +29,35 @@ export interface ChatWithMessagesResponse {
   isBanned?: boolean;
   isTester?: boolean;
   isBotMuted?: boolean;
+  /**
+   * Campo del dashboard (no viene de Botmaker): resultado de atribuir la venta
+   * del snapshot (`variables.monto_venta`) al rango filtrado usando la fecha
+   * real de asignación de monto_venta (/chats/variables). Ver lib/sale-attribution.
+   */
+  saleAttribution?: SaleAttribution;
+}
+
+/**
+ * - in_range: la asignación de monto_venta cae dentro del rango → cuenta como venta.
+ * - other_period: la venta es de otro período (fecha verificada fuera del rango,
+ *   o cargada antes de la ventana de 31 días y el rango está dentro de la ventana).
+ * - unverifiable: cargada antes de la ventana de 31 días y el rango llega a fechas
+ *   anteriores a la ventana → no se puede saber si pertenece al rango.
+ * - error: falló la consulta a /chats/variables.
+ * Solo in_range cuenta como venta; en los demás casos se quita monto_venta.
+ */
+export type SaleAttributionStatus =
+  | "in_range"
+  | "other_period"
+  | "unverifiable"
+  | "error";
+
+export interface SaleAttribution {
+  status: SaleAttributionStatus;
+  /** Fecha (ISO) de la asignación de monto_venta, si se pudo verificar. */
+  date?: string;
+  /** monto_venta del snapshot, tal como venía de Botmaker. */
+  snapshotAmount: string;
 }
 
 export interface ChatsPage {

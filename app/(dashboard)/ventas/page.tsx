@@ -8,6 +8,7 @@ import { LabelCountTable } from "@/components/ventas/label-count-table";
 import { TopSalesAgentsBarChart } from "@/components/charts/top-sales-agents-bar-chart";
 import { TopSoldDestinationsBarChart } from "@/components/charts/top-sold-destinations-bar-chart";
 import { SalesAreaChart } from "@/components/charts/sales-area-chart";
+import { SaleAttributionNotice } from "@/components/ventas/sale-attribution-notice";
 import { DateFilterBar } from "@/components/filters/date-filter-bar";
 import { useRefreshContext } from "@/store/refresh-context";
 import {
@@ -32,7 +33,8 @@ import {
 } from "@/lib/dashboard-filters";
 import { aggregateByAgent } from "@/lib/agent-aggregation";
 import { isTestChat } from "@/lib/test-contacts";
-import { isChatInRange } from "@/lib/chats-client";
+import { attributeSalesToRange, isChatInRange } from "@/lib/chats-client";
+import { summarizeSaleAttribution } from "@/lib/sale-attribution";
 import type {
   AgentMetricsItem,
   AgentMetricsPage,
@@ -70,6 +72,7 @@ function isSameDay(from: string, to: string): boolean {
 export default function VentasPage() {
   const [chats, setChats] = useState<ChatWithMessagesResponse[]>([]);
   const [agentItems, setAgentItems] = useState<AgentMetricsItem[]>([]);
+  const [saleWindowFrom, setSaleWindowFrom] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [appliedFilter, setAppliedFilter] = usePersistedFilter("filter:ventas", "yesterday");
@@ -168,7 +171,7 @@ export default function VentasPage() {
         lastRefreshRef.current = refreshTrigger;
 
         if (!isRefresh) {
-          const cached = getCachedPageData<{ chats: ChatWithMessagesResponse[]; agentItems: AgentMetricsItem[] }>(
+          const cached = getCachedPageData<{ chats: ChatWithMessagesResponse[]; agentItems: AgentMetricsItem[]; saleWindowFrom: string }>(
             "ventas",
             debouncedFilter.from,
             debouncedFilter.to,
@@ -177,6 +180,7 @@ export default function VentasPage() {
           if (cached) {
             setChats(cached.chats);
             setAgentItems(cached.agentItems);
+            setSaleWindowFrom(cached.saleWindowFrom);
             setLoading(false);
             return;
           }
@@ -203,13 +207,25 @@ export default function VentasPage() {
         }
         if (cancelled) return;
 
+        // Ventas: atribuir por fecha real de carga de monto_venta, no por
+        // actividad del chat (ver lib/sale-attribution).
+        const attributed = await attributeSalesToRange(
+          finalChats,
+          debouncedFilter,
+          controller.signal,
+        );
+        if (cancelled) return;
+        finalChats = attributed.chats;
+
         setCachedPageData("ventas", debouncedFilter.from, debouncedFilter.to, debouncedFilter.longTerm, {
           chats: finalChats,
           agentItems: allAgentItems,
+          saleWindowFrom: attributed.windowFrom,
         });
 
         setChats(finalChats);
         setAgentItems(allAgentItems);
+        setSaleWindowFrom(attributed.windowFrom);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -254,6 +270,14 @@ export default function VentasPage() {
             isChatInRange(chat, appliedFilter.from, appliedFilter.to)),
       ),
     [chats, additionalFilters, metadataMaps, testTypificationChatIds, appliedFilter?.from, appliedFilter?.to],
+  );
+
+  const saleAttributionSummary = useMemo(
+    () =>
+      saleWindowFrom && appliedFilter?.from
+        ? summarizeSaleAttribution(filteredChats, saleWindowFrom, appliedFilter.from)
+        : null,
+    [filteredChats, saleWindowFrom, appliedFilter?.from],
   );
 
   const filteredChatIds = useMemo(
@@ -340,6 +364,7 @@ export default function VentasPage() {
         </div>
       ) : (
         <>
+          <SaleAttributionNotice summary={saleAttributionSummary} />
           <SalesKpiCards kpis={kpis} />
 
           <div className="grid gap-4 lg:grid-cols-3">

@@ -1,6 +1,11 @@
 import type { DateFilter } from "@/lib/date-filters";
 import { buildTestTypificationChatIds } from "@/lib/dashboard-filters";
 import { isTestChat } from "@/lib/test-contacts";
+import {
+  applySaleAttribution,
+  getSaleCandidateIds,
+  type SaleDatesResponse,
+} from "@/lib/sale-attribution";
 import type {
   AgentMetricsItem,
   AgentMetricsPage,
@@ -92,6 +97,10 @@ async function fetchMissingChats(
  * falls back to creationTime for brand-new chats without user messages yet.
  * Drops chats whose timestamp is missing or outside the range so KPIs and
  * charts stay coherent across the dashboard.
+ *
+ * Excepción: un chat cuya venta (monto_venta) se cargó dentro del rango se
+ * mantiene aunque el cliente haya vuelto a escribir después (si no, la venta
+ * se perdería de su mes real).
  */
 export function isChatInRange(
   chat: ChatWithMessagesResponse,
@@ -100,6 +109,11 @@ export function isChatInRange(
 ): boolean {
   const fromMs = new Date(fromIso).getTime();
   const toMs = new Date(toIso).getTime();
+  const sale = chat.saleAttribution;
+  if (sale?.status === "in_range" && sale.date) {
+    const saleMs = new Date(sale.date).getTime();
+    if (saleMs >= fromMs && saleMs <= toMs) return true;
+  }
   const raw = chat.lastUserMessageDatetime ?? chat.creationTime;
   if (!raw) return false;
   const t = new Date(raw).getTime();
@@ -146,4 +160,47 @@ export async function fetchAllChatsWithGapFill(
   }
   finalChats = finalChats.filter((c) => isChatInRange(c, range.from, range.to));
   return finalChats;
+}
+
+const SALE_DATES_CHUNK = 100;
+
+/**
+ * Atribuye las ventas del snapshot al rango según la fecha real de carga de
+ * monto_venta (/api/sale-dates → Botmaker /chats/variables, consulta en vivo).
+ * Devuelve los chats con `saleAttribution` y monto_venta quitado donde la
+ * venta no pertenece al rango, más el inicio de la ventana verificable.
+ */
+export async function attributeSalesToRange(
+  chats: ChatWithMessagesResponse[],
+  range: Pick<DateFilter, "from" | "to">,
+  signal: AbortSignal,
+): Promise<{ chats: ChatWithMessagesResponse[]; windowFrom: string }> {
+  const ids = getSaleCandidateIds(chats);
+  const merged: SaleDatesResponse = {
+    windowFrom: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString(),
+    windowTo: new Date().toISOString(),
+    results: {},
+  };
+  for (let i = 0; i < ids.length; i += SALE_DATES_CHUNK) {
+    const res = await fetch("/api/sale-dates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chatIds: ids.slice(i, i + SALE_DATES_CHUNK) }),
+      signal,
+    });
+    if (!res.ok) {
+      // Sin fechas → applySaleAttribution marca esas ventas como "error"
+      // (no se cuentan ni se les inventa fecha).
+      console.error(`[sale-dates] Error ${res.status}`);
+      continue;
+    }
+    const page = (await res.json()) as SaleDatesResponse;
+    merged.windowFrom = page.windowFrom;
+    merged.windowTo = page.windowTo;
+    Object.assign(merged.results, page.results);
+  }
+  return {
+    chats: applySaleAttribution(chats, merged, range.from, range.to),
+    windowFrom: merged.windowFrom,
+  };
 }

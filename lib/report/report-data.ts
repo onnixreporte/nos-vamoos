@@ -21,6 +21,8 @@ import {
 } from "@/lib/dashboard-filters";
 import { isTestChat } from "@/lib/test-contacts";
 import { isChatInRange } from "@/lib/chats-client";
+import { applySaleAttribution, getSaleCandidateIds } from "@/lib/sale-attribution";
+import { lookupSaleDates } from "@/lib/sale-dates-server";
 import { fetchWithRetry } from "@/lib/fetch-with-retry";
 import { aggregateByAgent } from "@/lib/agent-aggregation";
 import {
@@ -219,6 +221,12 @@ export async function buildDailyReportData(
     const extra = await fetchChatsByIds(missingIds, token);
     finalChats = [...finalChats, ...extra.filter((c) => !isTestChat(c))];
   }
+
+  // Ventas: atribuir por fecha real de carga de monto_venta, no por
+  // actividad del chat (ver lib/sale-attribution). El reporte es de ayer,
+  // siempre dentro de la ventana de 31 días de /chats/variables.
+  const saleDates = await lookupSaleDates(getSaleCandidateIds(finalChats), token);
+  finalChats = applySaleAttribution(finalChats, saleDates, range.from, range.to);
 
   const testTypificationChatIds = buildTestTypificationChatIds(agentItems);
   const filteredChats = finalChats.filter(

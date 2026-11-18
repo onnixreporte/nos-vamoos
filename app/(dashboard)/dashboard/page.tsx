@@ -11,6 +11,7 @@ import { ContactsFunnelChart } from "@/components/charts/contacts-funnel-chart";
 import { AnnualContactsLineChart } from "@/components/charts/annual-contacts-line-chart";
 import { MonthlyCalendarHeatmap } from "@/components/charts/monthly-calendar-heatmap";
 import { OverviewKpiCards } from "@/components/dashboard/overview-kpi-cards";
+import { SaleAttributionNotice } from "@/components/ventas/sale-attribution-notice";
 import { DateFilterBar } from "@/components/filters/date-filter-bar";
 import { useRefreshContext } from "@/store/refresh-context";
 import { aggregateByAgent } from "@/lib/agent-aggregation";
@@ -36,7 +37,12 @@ import {
   EXCLUDED_AGENT_NAMES,
 } from "@/lib/dashboard-filters";
 import { isTestChat } from "@/lib/test-contacts";
-import { isChatInRange, fetchAllChatsWithGapFill } from "@/lib/chats-client";
+import {
+  attributeSalesToRange,
+  isChatInRange,
+  fetchAllChatsWithGapFill,
+} from "@/lib/chats-client";
+import { summarizeSaleAttribution } from "@/lib/sale-attribution";
 import type {
   AgentMetricsItem,
   AgentMetricsPage,
@@ -77,6 +83,7 @@ function isSameDay(from: string, to: string): boolean {
 
 export default function DashboardPage() {
   const [chats, setChats] = useState<ChatWithMessagesResponse[]>([]);
+  const [saleWindowFrom, setSaleWindowFrom] = useState<string | null>(null);
   const [agentItems, setAgentItems] = useState<AgentMetricsItem[]>([]);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [annualData, setAnnualData] = useState<MonthlyBucket[]>([]);
@@ -199,7 +206,7 @@ export default function DashboardPage() {
         lastRefreshRef.current = refreshTrigger;
 
         if (!isRefresh) {
-          const cached = getCachedPageData<{ chats: ChatWithMessagesResponse[]; agentItems: AgentMetricsItem[]; sessions: SessionItem[] }>(
+          const cached = getCachedPageData<{ chats: ChatWithMessagesResponse[]; agentItems: AgentMetricsItem[]; sessions: SessionItem[]; saleWindowFrom: string }>(
             "dashboard",
             debouncedFilter.from,
             debouncedFilter.to,
@@ -209,6 +216,7 @@ export default function DashboardPage() {
             setChats(cached.chats);
             setAgentItems(cached.agentItems);
             setSessions(cached.sessions ?? []);
+            setSaleWindowFrom(cached.saleWindowFrom);
             setLoading(false);
             return;
           }
@@ -237,13 +245,25 @@ export default function DashboardPage() {
         }
         if (cancelled) return;
 
+        // Ventas: atribuir por fecha real de carga de monto_venta, no por
+        // actividad del chat (ver lib/sale-attribution).
+        const attributed = await attributeSalesToRange(
+          finalChats,
+          debouncedFilter,
+          controller.signal,
+        );
+        if (cancelled) return;
+        finalChats = attributed.chats;
+
         setCachedPageData("dashboard", debouncedFilter.from, debouncedFilter.to, debouncedFilter.longTerm, {
           chats: finalChats,
           agentItems: allAgentItems,
           sessions: sessionItems,
+          saleWindowFrom: attributed.windowFrom,
         });
 
         setChats(finalChats);
+        setSaleWindowFrom(attributed.windowFrom);
         setAgentItems(allAgentItems);
         setSessions(sessionItems);
       } catch (err) {
@@ -363,6 +383,14 @@ export default function DashboardPage() {
             isChatInRange(chat, appliedFilter.from, appliedFilter.to)),
       ),
     [chats, additionalFilters, metadataMaps, testTypificationChatIds, appliedFilter?.from, appliedFilter?.to],
+  );
+
+  const saleAttributionSummary = useMemo(
+    () =>
+      saleWindowFrom && appliedFilter?.from
+        ? summarizeSaleAttribution(filteredChats, saleWindowFrom, appliedFilter.from)
+        : null,
+    [filteredChats, saleWindowFrom, appliedFilter?.from],
   );
 
   const filteredChatIds = useMemo(
@@ -631,6 +659,7 @@ export default function DashboardPage() {
         </div>
       ) : (
         <>
+          <SaleAttributionNotice summary={saleAttributionSummary} />
           <OverviewKpiCards kpis={kpis} />
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <ConversationsAreaChart data={timeBuckets} />

@@ -442,7 +442,8 @@ export function countSalesByDayOfMonth(
   for (const chat of chats) {
     const amt = parseNum(chat.variables?.monto_venta);
     if (amt <= 0) continue;
-    const raw = chat.lastUserMessageDatetime ?? chat.creationTime;
+    // Fecha real de carga de monto_venta (ver lib/sale-attribution).
+    const raw = chat.saleAttribution?.date;
     if (!raw) continue;
     try {
       const date = toPYTime(parseISO(raw));
