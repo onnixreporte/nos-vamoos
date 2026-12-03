@@ -39,11 +39,12 @@ export interface ChatWithMessagesResponse {
 
 /**
  * - in_range: la asignación de monto_venta cae dentro del rango → cuenta como venta.
- * - other_period: la venta es de otro período (fecha verificada fuera del rango,
- *   o cargada antes de la ventana de 31 días y el rango está dentro de la ventana).
- * - unverifiable: cargada antes de la ventana de 31 días y el rango llega a fechas
- *   anteriores a la ventana → no se puede saber si pertenece al rango.
- * - error: falló la consulta a /chats/variables.
+ * - other_period: la venta es de otro período (fecha verificada o estimada fuera
+ *   del rango, o cargada antes de la ventana de 31 días y el rango está dentro
+ *   de la ventana, o el historial de sesiones la ubica fuera del rango).
+ * - unverifiable: cargada antes de la ventana de 31 días, el rango llega a fechas
+ *   anteriores a la ventana y el historial de sesiones no alcanza para ubicarla.
+ * - error: falló la consulta a Botmaker (/chats/variables o /sessions).
  * Solo in_range cuenta como venta; en los demás casos se quita monto_venta.
  */
 export type SaleAttributionStatus =
@@ -54,8 +55,13 @@ export type SaleAttributionStatus =
 
 export interface SaleAttribution {
   status: SaleAttributionStatus;
-  /** Fecha (ISO) de la asignación de monto_venta, si se pudo verificar. */
+  /** Fecha (ISO) de la asignación de monto_venta, si se pudo verificar o estimar. */
   date?: string;
+  /**
+   * true si la fecha sale del historial de sesiones (inicio de la sesión donde
+   * apareció monto_venta) y no de /chats/variables.
+   */
+  estimated?: boolean;
   /** monto_venta del snapshot, tal como venía de Botmaker. */
   snapshotAmount: string;
 }

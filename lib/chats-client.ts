@@ -163,10 +163,15 @@ export async function fetchAllChatsWithGapFill(
 }
 
 const SALE_DATES_CHUNK = 100;
+// Una sola llamada por carga en la práctica: cada llamada lee el historial de
+// sesiones del período (cacheado en el servidor).
+const SALE_HISTORY_CHUNK = 500;
 
 /**
  * Atribuye las ventas del snapshot al rango según la fecha real de carga de
- * monto_venta (/api/sale-dates → Botmaker /chats/variables, consulta en vivo).
+ * monto_venta (/api/sale-dates → Botmaker /chats/variables, consulta en vivo;
+ * para ventas anteriores a la ventana de 31 días, /api/sale-dates/history →
+ * historial de sesiones).
  * Devuelve los chats con `saleAttribution` y monto_venta quitado donde la
  * venta no pertenece al rango, más el inicio de la ventana verificable.
  */
@@ -199,6 +204,40 @@ export async function attributeSalesToRange(
     merged.windowTo = page.windowTo;
     Object.assign(merged.results, page.results);
   }
+
+  // Ventas cargadas antes de la ventana de 31 días: si el rango llega a esas
+  // fechas, ubicarlas con el historial de sesiones (/api/sale-dates/history).
+  const pendingIds = Object.entries(merged.results)
+    .filter(([, r]) => r.status === "not_in_window")
+    .map(([id]) => id);
+  if (
+    pendingIds.length > 0 &&
+    new Date(range.from).getTime() < new Date(merged.windowFrom).getTime()
+  ) {
+    for (let i = 0; i < pendingIds.length; i += SALE_HISTORY_CHUNK) {
+      const chunk = pendingIds.slice(i, i + SALE_HISTORY_CHUNK);
+      const res = await fetch("/api/sale-dates/history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatIds: chunk, from: range.from, to: range.to }),
+        signal,
+      });
+      if (!res.ok) {
+        // Sin historial no se puede ubicar la venta: se marca como error
+        // (no se cuenta y el aviso sugiere refrescar).
+        console.error(`[sale-dates/history] Error ${res.status}`);
+        for (const id of chunk) {
+          merged.results[id] = { status: "error", httpStatus: res.status };
+        }
+        continue;
+      }
+      const page = (await res.json()) as {
+        results: SaleDatesResponse["results"];
+      };
+      Object.assign(merged.results, page.results);
+    }
+  }
+
   return {
     chats: applySaleAttribution(chats, merged, range.from, range.to),
     windowFrom: merged.windowFrom,

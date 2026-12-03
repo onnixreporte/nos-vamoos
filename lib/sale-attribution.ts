@@ -5,10 +5,14 @@
  * en el chat para siempre, así que un chat con actividad en el mes X (cliente
  * que vuelve a escribir) arrastraba una venta de meses anteriores al mes X.
  *
- * Solución: la fecha de venta es la `date` de la asignación de monto_venta que
- * devuelve GET /chats/variables (consulta en vivo, sin persistencia). Esa API
- * solo mira los últimos 31 días: si la asignación no aparece, la venta es más
- * vieja que la ventana y no se le inventa fecha.
+ * Solución (dos fuentes, ambas en vivo y sin persistencia):
+ * 1. GET /chats/variables → `date` exacta de la asignación de monto_venta.
+ *    Botmaker solo la informa para los últimos 31 días.
+ * 2. Para ventas más viejas que esa ventana: GET /sessions con
+ *    include-variables, que trae el estado de las variables al final de cada
+ *    sesión y no tiene límite de antigüedad. La venta se ubica en la primera
+ *    sesión del chat donde aparece monto_venta (fecha = inicio de esa sesión).
+ *    Ver deriveSaleDatesFromSessions y lib/sale-history-server.
  *
  * Módulo puro (sin imports de runtime): lo usan cliente y servidor.
  */
@@ -17,9 +21,15 @@ import type {
   SaleAttribution,
 } from "@/types/botmaker";
 
-/** Resultado de buscar monto_venta en /chats/variables para un chat. */
+/** Resultado de buscar la fecha de carga de monto_venta para un chat. */
 export type SaleDateLookup =
+  /** Fecha exacta (/chats/variables, últimos 31 días). */
   | { status: "verified"; date: string; value: string }
+  /** Fecha estimada por historial de sesiones: inicio de la sesión donde apareció. */
+  | { status: "estimated"; date: string }
+  /** El historial de sesiones muestra que la venta no se cargó dentro del rango. */
+  | { status: "outside_range" }
+  /** Sin asignación en la ventana de 31 días (y sin historial concluyente). */
   | { status: "not_in_window" }
   | { status: "error"; httpStatus?: number };
 
@@ -109,19 +119,104 @@ export function applySaleAttribution(
         snapshotAmount,
       });
     }
+    if (lookup.status === "outside_range") {
+      return stripSale(chat, { status: "other_period", snapshotAmount });
+    }
+    const estimated = lookup.status === "estimated";
     const t = new Date(lookup.date).getTime();
     if (Number.isFinite(t) && t >= fromMs && t <= toMs) {
       return {
         ...chat,
-        saleAttribution: { status: "in_range", date: lookup.date, snapshotAmount },
+        saleAttribution: {
+          status: "in_range",
+          date: lookup.date,
+          snapshotAmount,
+          ...(estimated ? { estimated: true } : {}),
+        },
       };
     }
     return stripSale(chat, {
       status: "other_period",
       date: lookup.date,
       snapshotAmount,
+      ...(estimated ? { estimated: true } : {}),
     });
   });
+}
+
+/** Estado de monto_venta al final de una sesión (GET /sessions include-variables). */
+export interface SessionSaleSnapshot {
+  chatId: string;
+  /** Inicio de la sesión (ms). */
+  startMs: number;
+  /** monto_venta al final de la sesión, tal como viene de Botmaker. */
+  montoVenta?: string;
+  /** Creación del chat (ms), si Botmaker la informa. */
+  chatCreationMs?: number;
+}
+
+/**
+ * Ubica la carga de monto_venta en el historial de sesiones.
+ *
+ * `sessions` son las sesiones que empezaron dentro de [lookbackFrom, X] con su
+ * estado final de variables (acumulado: una vez cargado, monto_venta aparece en
+ * todas las sesiones siguientes). Para cada chat:
+ * - Primera sesión con monto > 0 precedida por una sin monto → la venta se
+ *   cargó en esa sesión: fecha estimada = su inicio.
+ * - Primera sesión observada ya con monto:
+ *     · empezó antes de `fromIso` → la venta es anterior al rango;
+ *     · empezó dentro del rango y el chat se creó dentro del período observado
+ *       → es su primera sesión: la venta se cargó ahí;
+ *     · si no, no se sabe si el monto ya venía de antes → not_in_window
+ *       (queda como no verificable).
+ * - Sesiones observadas, ninguna con monto → no se cargó en el período → fuera.
+ * - Ninguna sesión observada → no hay evidencia → not_in_window.
+ *
+ * Solo se usa para chats cuya venta NO aparece en /chats/variables (cargada
+ * antes de la ventana de 31 días).
+ */
+export function deriveSaleDatesFromSessions(
+  chatIds: string[],
+  sessions: SessionSaleSnapshot[],
+  fromIso: string,
+  lookbackFromIso: string,
+): Record<string, SaleDateLookup> {
+  const fromMs = new Date(fromIso).getTime();
+  const lookbackMs = new Date(lookbackFromIso).getTime();
+  const wanted = new Set(chatIds);
+  const byChat = new Map<string, SessionSaleSnapshot[]>();
+  for (const s of sessions) {
+    if (!wanted.has(s.chatId) || !Number.isFinite(s.startMs)) continue;
+    const list = byChat.get(s.chatId);
+    if (list) list.push(s);
+    else byChat.set(s.chatId, [s]);
+  }
+
+  const results: Record<string, SaleDateLookup> = {};
+  for (const id of wanted) {
+    const list = (byChat.get(id) ?? []).sort((a, b) => a.startMs - b.startMs);
+    if (list.length === 0) {
+      results[id] = { status: "not_in_window" };
+      continue;
+    }
+    const idx = list.findIndex((s) => parseNum(s.montoVenta) > 0);
+    if (idx === -1) {
+      results[id] = { status: "outside_range" };
+      continue;
+    }
+    const first = list[idx];
+    const date = new Date(first.startMs).toISOString();
+    if (idx > 0) {
+      results[id] = { status: "estimated", date };
+    } else if (first.startMs < fromMs) {
+      results[id] = { status: "outside_range" };
+    } else if (first.chatCreationMs != null && first.chatCreationMs >= lookbackMs) {
+      results[id] = { status: "estimated", date };
+    } else {
+      results[id] = { status: "not_in_window" };
+    }
+  }
+  return results;
 }
 
 export interface SaleAttributionSummary {
