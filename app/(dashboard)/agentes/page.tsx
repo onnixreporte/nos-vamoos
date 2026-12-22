@@ -16,6 +16,7 @@ import {
   buildAdditionalFilterOptions,
   buildTestTypificationChatIds,
   DEFAULT_ADDITIONAL_FILTERS,
+  EXCLUDED_AGENT_EMAIL_DOMAIN,
   EXCLUDED_AGENT_NAMES,
   normalizeTypification,
 } from "@/lib/dashboard-filters";
@@ -293,6 +294,7 @@ export default function AgentesPage() {
         perfItems.filter((item) => {
           const name = item.agentName?.trim() ?? "";
           if (EXCLUDED_AGENT_NAMES.has(name)) return false;
+          if (item.agentEmail?.toLowerCase().endsWith(EXCLUDED_AGENT_EMAIL_DOMAIN)) return false;
           return additionalFilters.agent === "all" || name === additionalFilters.agent;
         }),
       ),

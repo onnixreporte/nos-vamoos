@@ -42,6 +42,9 @@ export const EXCLUDED_AGENT_NAMES = new Set([
   "Patty Villalba",
 ]);
 
+/** Onnix staff accounts (support/admin), excluded by email because Botmaker spells their names differently per endpoint. */
+export const EXCLUDED_AGENT_EMAIL_DOMAIN = "@onnix.com.py";
+
 /**
  * Collect chatIds whose typification is the test one so they can be excluded
  * from all dashboard computations.
