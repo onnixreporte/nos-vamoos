@@ -1,13 +1,20 @@
 import { toPYTime } from "@/lib/date-filters";
 import type { AgentPerformanceItem } from "@/types/botmaker";
 
-/** Latest state change of one agent inside a heatmap cell (for the tooltip). */
-export interface AgentStateChangeSummary {
+/** A gap longer than this between two periods of an agent means she was disconnected. */
+const DISCONNECT_MIN_GAP_MS = 60_000;
+
+/** One state period of an agent: a row of agent-performance. */
+export interface StatePeriod {
   agentName: string;
   agentEmail: string;
-  changes: number;
-  lastAt: string;
-  lastState: string;
+  state: string;
+  /** ISO start (checkin). */
+  start: string;
+  /** ISO end (checkout); undefined while the period is still open. */
+  end?: string;
+  /** ISO start of her next period when she was disconnected in between. */
+  disconnectedUntil?: string;
 }
 
 export interface StatusChangeCell {
@@ -16,8 +23,8 @@ export interface StatusChangeCell {
   /** 0-23, local Paraguay time. */
   hour: number;
   count: number;
-  /** Agents that changed state in this cell, most recent change first. */
-  agents: AgentStateChangeSummary[];
+  /** Periods that started in this cell, by agent name and then chronological. */
+  periods: StatePeriod[];
 }
 
 /**
@@ -28,11 +35,10 @@ export function buildStatusChangeHeatmap(
   items: AgentPerformanceItem[],
 ): StatusChangeCell[] {
   const seen = new Set<string>();
-  const cells = new Map<string, StatusChangeCell>();
+  const periodsByAgent = new Map<string, StatePeriod[]>();
 
   for (const item of items) {
-    const ms = item.checkin ? Date.parse(item.checkin) : NaN;
-    if (Number.isNaN(ms)) continue;
+    if (!item.checkin || Number.isNaN(Date.parse(item.checkin))) continue;
 
     const agentEmail = item.agentEmail ?? "";
     const state = item.state ?? "";
@@ -40,38 +46,47 @@ export function buildStatusChangeHeatmap(
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
-    const local = toPYTime(new Date(ms));
-    const dayOfWeek = local.getDay();
-    const hour = local.getHours();
-    const key = `${dayOfWeek}-${hour}`;
-    let cell = cells.get(key);
-    if (!cell) {
-      cell = { dayOfWeek, hour, count: 0, agents: [] };
-      cells.set(key, cell);
-    }
-    cell.count++;
-
     const agentKey = agentEmail || item.agentName || "";
-    let agent = cell.agents.find((a) => (a.agentEmail || a.agentName) === agentKey);
-    if (!agent) {
-      agent = {
-        agentName: item.agentName?.trim() || agentEmail || "—",
-        agentEmail,
-        changes: 0,
-        lastAt: item.checkin!,
-        lastState: state,
-      };
-      cell.agents.push(agent);
-    }
-    agent.changes++;
-    if (ms > Date.parse(agent.lastAt)) {
-      agent.lastAt = item.checkin!;
-      agent.lastState = state;
-    }
+    const periods = periodsByAgent.get(agentKey) ?? [];
+    periods.push({
+      agentName: item.agentName?.trim() || agentEmail || "—",
+      agentEmail,
+      state,
+      start: item.checkin,
+      end: item.checkout || undefined,
+    });
+    periodsByAgent.set(agentKey, periods);
+  }
+
+  const cells = new Map<string, StatusChangeCell>();
+  for (const periods of periodsByAgent.values()) {
+    periods.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    periods.forEach((period, i) => {
+      const next = periods[i + 1];
+      if (next && period.end && Date.parse(next.start) - Date.parse(period.end) > DISCONNECT_MIN_GAP_MS) {
+        period.disconnectedUntil = next.start;
+      }
+
+      const local = toPYTime(new Date(period.start));
+      const dayOfWeek = local.getDay();
+      const hour = local.getHours();
+      const key = `${dayOfWeek}-${hour}`;
+      let cell = cells.get(key);
+      if (!cell) {
+        cell = { dayOfWeek, hour, count: 0, periods: [] };
+        cells.set(key, cell);
+      }
+      cell.count++;
+      cell.periods.push(period);
+    });
   }
 
   for (const cell of cells.values()) {
-    cell.agents.sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt));
+    cell.periods.sort(
+      (a, b) =>
+        a.agentName.localeCompare(b.agentName, "es") ||
+        Date.parse(a.start) - Date.parse(b.start),
+    );
   }
   return [...cells.values()];
 }
