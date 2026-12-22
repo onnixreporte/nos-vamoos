@@ -17,7 +17,7 @@ interface ContactScheduleHeatmapProps {
   filterTo?: string;
 }
 
-function getIntensityColor(count: number, max: number): string {
+export function getIntensityColor(count: number, max: number): string {
   if (max === 0 || count === 0) return "hsl(var(--muted))";
   const intensity = count / max;
   if (intensity >= 0.75) return "hsl(12 76% 61% / 0.9)";

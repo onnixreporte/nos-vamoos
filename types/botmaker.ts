@@ -153,6 +153,22 @@ export interface AgentsListPage {
 }
 
 /**
+ * One period an agent spent in a state, from GET /dashboards/agent-performance
+ * ("Productividad de agentes"). `checkin` is the moment the agent entered the
+ * state, i.e. a state change.
+ * @see api-botmaker.json /dashboards/agent-performance
+ */
+export interface AgentPerformanceItem {
+  agentEmail?: string;
+  agentName?: string;
+  role?: string;
+  queue?: string[];
+  state?: string;
+  checkin?: string;
+  checkout?: string;
+}
+
+/**
  * Aggregated metrics per agent (from AgentMetricsItem[] grouped by agentId).
  */
 export interface AgentSummary {

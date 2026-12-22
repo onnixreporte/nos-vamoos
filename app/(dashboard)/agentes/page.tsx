@@ -4,9 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { AgentKpiCards } from "@/components/agentes/agent-kpi-cards";
 import { AgentsTable } from "@/components/agentes/agents-table";
+import { AgentStatusHeatmap } from "@/components/agentes/agent-status-heatmap";
 import { DateFilterBar } from "@/components/filters/date-filter-bar";
 import { useRefreshContext } from "@/store/refresh-context";
 import { aggregateByAgent } from "@/lib/agent-aggregation";
+import { buildStatusChangeHeatmap } from "@/lib/agent-status-heatmap";
 import { type DateFilter } from "@/lib/date-filters";
 import { usePersistedFilter } from "@/hooks/use-persisted-filter";
 import { getCachedPageData, setCachedPageData } from "@/lib/page-data-cache";
@@ -21,6 +23,7 @@ import type {
   AgentListItem,
   AgentMetricsItem,
   AgentMetricsPage,
+  AgentPerformanceItem,
   AgentSummary,
   AgentsListPage,
 } from "@/types/botmaker";
@@ -66,6 +69,10 @@ export default function AgentesPage() {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const lastRefreshAgentsRef = useRef(0);
   const lastRefreshMetricsRef = useRef(0);
+  const [perfItems, setPerfItems] = useState<AgentPerformanceItem[]>([]);
+  const [loadingPerf, setLoadingPerf] = useState(true);
+  const [perfError, setPerfError] = useState<string | null>(null);
+  const lastRefreshPerfRef = useRef(0);
 
   const { registerRefresh, unregisterRefresh } = useRefreshContext();
   useEffect(() => {
@@ -219,6 +226,89 @@ export default function AgentesPage() {
     };
   }, [debouncedFilter?.from, debouncedFilter?.to, refreshTrigger]);
 
+  // State changes (agent-performance) for the heatmap. Own loading/error so a
+  // failure here never hides the KPIs or the table.
+  useEffect(() => {
+    if (!debouncedFilter?.from || !debouncedFilter?.to) {
+      setPerfItems([]);
+      setLoadingPerf(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setPerfError(null);
+    setLoadingPerf(true);
+
+    (async () => {
+      try {
+        const isRefresh = lastRefreshPerfRef.current !== refreshTrigger && refreshTrigger > 0;
+        lastRefreshPerfRef.current = refreshTrigger;
+
+        if (!isRefresh) {
+          const cached = getCachedPageData<AgentPerformanceItem[]>(
+            "agentes:estados",
+            debouncedFilter.from,
+            debouncedFilter.to,
+          );
+          if (cached) {
+            setPerfItems(cached);
+            setLoadingPerf(false);
+            return;
+          }
+        }
+
+        const params = new URLSearchParams({
+          from: debouncedFilter.from,
+          to: debouncedFilter.to,
+        });
+        const res = await fetch(`/api/agent-performance?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`Error ${res.status}`);
+        const page = (await res.json()) as { items?: AgentPerformanceItem[] };
+        if (cancelled) return;
+        const items = page.items ?? [];
+        setCachedPageData("agentes:estados", debouncedFilter.from, debouncedFilter.to, undefined, items);
+        setPerfItems(items);
+      } catch (err) {
+        if (!cancelled) {
+          setPerfError(err instanceof Error ? err.message : "Error al cargar cambios de estado");
+          setPerfItems([]);
+        }
+      } finally {
+        if (!cancelled) setLoadingPerf(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [debouncedFilter?.from, debouncedFilter?.to, refreshTrigger]);
+
+  const statusHeatmapCells = useMemo(
+    () =>
+      buildStatusChangeHeatmap(
+        perfItems.filter((item) => {
+          const name = item.agentName?.trim() ?? "";
+          if (EXCLUDED_AGENT_NAMES.has(name)) return false;
+          return additionalFilters.agent === "all" || name === additionalFilters.agent;
+        }),
+      ),
+    [perfItems, additionalFilters.agent],
+  );
+
+  const currentStatusByEmail = useMemo(
+    () =>
+      new Map(
+        agentsList
+          .filter((a) => a.email && a.status)
+          .map((a) => [a.email!.toLowerCase(), a.status!]),
+      ),
+    [agentsList],
+  );
+
   const filterOptions = useMemo(
     () => buildAdditionalFilterOptions([], rawItems),
     [rawItems],
@@ -312,6 +402,12 @@ export default function AgentesPage() {
       ) : (
         <>
           <AgentKpiCards agents={agents} avgFirstResponseMsOverride={avgFirstResponseMs} />
+          <AgentStatusHeatmap
+            cells={statusHeatmapCells}
+            currentStatusByEmail={currentStatusByEmail}
+            loading={loadingPerf}
+            error={perfError}
+          />
           <AgentsTable agents={agents} />
         </>
       )}

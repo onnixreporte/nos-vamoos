@@ -11,6 +11,8 @@ export const BOTMAKER_AGENT_METRICS_URL =
   "https://api.botmaker.com/v2.0/dashboards/agent-metrics";
 export const BOTMAKER_NOTIFICATIONS_URL =
   "https://api.botmaker.com/v2.0/notifications";
+export const BOTMAKER_AGENT_PERFORMANCE_URL =
+  "https://api.botmaker.com/v2.0/dashboards/agent-performance";
 
 const MAX_PAGES_PER_WINDOW = 200;
 
