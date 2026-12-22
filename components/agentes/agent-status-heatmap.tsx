@@ -17,6 +17,12 @@ const MAX_AGENTS_IN_TOOLTIP = 10;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+// getIntensityColor paints empty cells with "hsl(var(--muted))", which is invalid
+// because --muted is already an hsl() color, so they render transparent.
+function cellColor(count: number, max: number): string {
+  return count === 0 ? "var(--muted)" : getIntensityColor(count, max);
+}
+
 function formatChangeTime(iso: string): string {
   const d = toPYTime(new Date(iso));
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -106,7 +112,7 @@ export function AgentStatusHeatmap({
                           <TooltipTrigger asChild>
                             <div
                               className="min-w-0 flex-1 aspect-square rounded-sm transition-colors hover:ring-2 hover:ring-ring"
-                              style={{ backgroundColor: getIntensityColor(count, maxCount) }}
+                              style={{ backgroundColor: cellColor(count, maxCount) }}
                               aria-label={`${getDayLabel(dayOfWeek)} ${range}: ${count} cambios de estado`}
                             />
                           </TooltipTrigger>
@@ -156,7 +162,7 @@ export function AgentStatusHeatmap({
                   <div
                     key={i}
                     className="h-3 w-4 rounded-sm"
-                    style={{ backgroundColor: getIntensityColor(i * maxCount, maxCount) }}
+                    style={{ backgroundColor: cellColor(i * maxCount, maxCount) }}
                   />
                 ))}
               </div>
