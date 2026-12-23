@@ -4,11 +4,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { AgentKpiCards } from "@/components/agentes/agent-kpi-cards";
 import { AgentsTable } from "@/components/agentes/agents-table";
+import { AgentStatusByAgent } from "@/components/agentes/agent-status-by-agent";
 import { AgentStatusHeatmap } from "@/components/agentes/agent-status-heatmap";
 import { DateFilterBar } from "@/components/filters/date-filter-bar";
 import { useRefreshContext } from "@/store/refresh-context";
 import { aggregateByAgent } from "@/lib/agent-aggregation";
-import { buildStatusChangeHeatmap } from "@/lib/agent-status-heatmap";
+import {
+  buildAgentPeriods,
+  buildStatusChangeHeatmap,
+  summarizeAgentPeriods,
+} from "@/lib/agent-status-heatmap";
 import { type DateFilter } from "@/lib/date-filters";
 import { usePersistedFilter } from "@/hooks/use-persisted-filter";
 import { getCachedPageData, setCachedPageData } from "@/lib/page-data-cache";
@@ -288,9 +293,9 @@ export default function AgentesPage() {
     };
   }, [debouncedFilter?.from, debouncedFilter?.to, refreshTrigger]);
 
-  const statusHeatmapCells = useMemo(
+  const statePeriods = useMemo(
     () =>
-      buildStatusChangeHeatmap(
+      buildAgentPeriods(
         perfItems.filter((item) => {
           const name = item.agentName?.trim() ?? "";
           if (EXCLUDED_AGENT_NAMES.has(name)) return false;
@@ -300,6 +305,8 @@ export default function AgentesPage() {
       ),
     [perfItems, additionalFilters.agent],
   );
+  const statusHeatmapCells = useMemo(() => buildStatusChangeHeatmap(statePeriods), [statePeriods]);
+  const agentStateSummaries = useMemo(() => summarizeAgentPeriods(statePeriods), [statePeriods]);
 
   const currentStatusByEmail = useMemo(
     () =>
@@ -404,6 +411,12 @@ export default function AgentesPage() {
       ) : (
         <>
           <AgentKpiCards agents={agents} avgFirstResponseMsOverride={avgFirstResponseMs} />
+          <AgentStatusByAgent
+            summaries={agentStateSummaries}
+            currentStatusByEmail={currentStatusByEmail}
+            loading={loadingPerf}
+            error={perfError}
+          />
           <AgentStatusHeatmap
             cells={statusHeatmapCells}
             currentStatusByEmail={currentStatusByEmail}

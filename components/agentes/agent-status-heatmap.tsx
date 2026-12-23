@@ -36,27 +36,33 @@ const STATE_STYLES: Record<string, { label: string; dot: string }> = {
   break: { label: "Descanso", dot: "bg-sky-500" },
   coach: { label: "Coaching", dot: "bg-violet-500" },
 };
-const DISCONNECTED = { label: "Desconectada", dot: "bg-muted-foreground/40" };
+export const DISCONNECTED = { label: "Desconectada", dot: "bg-muted-foreground/40" };
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function stateStyle(state: string) {
+export function stateStyle(state: string) {
   return STATE_STYLES[state.toLowerCase()] ?? { label: state || "—", dot: "bg-muted-foreground" };
 }
 
 // getIntensityColor paints empty cells with "hsl(var(--muted))", which is invalid
 // because --muted is already an hsl() color, so they render transparent.
-function cellColor(count: number, max: number): string {
+export function cellColor(count: number, max: number): string {
   return count === 0 ? "var(--muted)" : getIntensityColor(count, max);
 }
 
-function formatTime(iso: string): string {
+/** HH:mm:ss in Paraguay. */
+export function formatClock(iso: string): string {
   const d = toPYTime(new Date(iso));
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function formatDuration(fromIso: string, toIso: string): string {
-  const ms = Date.parse(toIso) - Date.parse(fromIso);
+/** dd/MM HH:mm:ss in Paraguay. */
+export function formatTime(iso: string): string {
+  const d = toPYTime(new Date(iso));
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${formatClock(iso)}`;
+}
+
+export function formatDuration(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return `${Math.max(0, Math.round(ms / 1000))} s`;
   if (minutes < 60) return `${minutes} min`;
@@ -65,7 +71,7 @@ function formatDuration(fromIso: string, toIso: string): string {
 
 const agentKey = (p: StatePeriod) => p.agentEmail || p.agentName;
 
-function StateLabel({ label, dot }: { label: string; dot: string }) {
+export function StateLabel({ label, dot }: { label: string; dot: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className={`size-2 shrink-0 rounded-full ${dot}`} />
@@ -264,7 +270,7 @@ export function AgentStatusHeatmap({
                               <TableCell>{formatTime(p.start)}</TableCell>
                               <TableCell>{p.end ? formatTime(p.end) : "En curso"}</TableCell>
                               <TableCell className="text-right">
-                                {p.end ? formatDuration(p.start, p.end) : "—"}
+                                {p.end ? formatDuration(Date.parse(p.end) - Date.parse(p.start)) : "—"}
                               </TableCell>
                             </TableRow>,
                             p.end && p.disconnectedUntil && (
@@ -278,7 +284,7 @@ export function AgentStatusHeatmap({
                                 <TableCell>{formatTime(p.end)}</TableCell>
                                 <TableCell>{formatTime(p.disconnectedUntil)}</TableCell>
                                 <TableCell className="text-right">
-                                  {formatDuration(p.end, p.disconnectedUntil)}
+                                  {formatDuration(Date.parse(p.disconnectedUntil) - Date.parse(p.end))}
                                 </TableCell>
                               </TableRow>
                             ),

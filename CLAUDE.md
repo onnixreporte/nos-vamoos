@@ -51,7 +51,8 @@ app/
     chats/route.ts            → proxies GET /chats from Botmaker (paginated)
     agent-metrics/route.ts    → proxies GET /agent-sessions (paginated)
     agent-performance/route.ts → GET /dashboards/agent-performance (agent state periods) for the
-                                 "Cambios de estado por hora" heatmap in /agentes; cached on
+                                 "Mapa de calor por asesora" and "Cambios de estado por hora"
+                                 heatmaps in /agentes (lib/agent-status-heatmap.ts); cached on
                                  Vercel's CDN (5 min if the range reaches the present, 24 h if
                                  closed) because Botmaker bills BI costs per call
     agents/route.ts           → proxies GET /agents list
